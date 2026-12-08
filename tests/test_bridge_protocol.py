@@ -263,3 +263,21 @@ async def test_item_set_management_round_trip(bridge: BridgeProcess) -> None:
     remaining_ids = {s["id"] for s in (await bridge.call("list_item_sets"))["itemSets"]}
     assert created["id"] not in remaining_ids
     assert len(remaining_ids) == 2
+
+
+@pytest.mark.asyncio
+async def test_minion_stats_are_exposed(bridge: BridgeProcess) -> None:
+    """Minion builds keep their numbers in output.Minion; TotalDPS is 0 for them.
+    get_stats / list_stat_keys must expose those as "Minion.<key>"."""
+    await bridge.call("new_build", {"name": "pob-mcp test"})
+    gems = (await bridge.call("list_gems", {"query": "skeletal", "onlySupports": False}))["gems"]
+    minion_gem = next(g for g in gems if g["name"].startswith("Skeletal"))
+    await bridge.call("add_socket_group", {"label": "minions"})
+    await bridge.call("add_gem", {"groupIndex": 1, "gemId": minion_gem["gemId"], "level": 20, "quality": 0})
+
+    keys = (await bridge.call("list_stat_keys"))["keys"]
+    assert "Minion.TotalDPS" in keys and "Minion.Life" in keys
+    stats = (await bridge.call("get_stats", {"fields": ["Minion.TotalDPS", "Minion.Life"]}))["stats"]
+    assert stats["Minion.TotalDPS"] > 0
+    assert stats["Minion.Life"] > 0
+    assert "Minion.TotalDPS" in (await bridge.call("get_stats"))["stats"]

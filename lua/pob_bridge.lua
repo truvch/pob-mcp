@@ -514,20 +514,43 @@ methods.save_build_code = function()
 	return { code = code }
 end
 
+-- Minion builds keep their numbers in output.Minion (a nested table), so expose
+-- those scalars too, as "Minion.<key>" (e.g. "Minion.TotalDPS").
+local function eachScalarStat(output, fn)
+	for key, value in pairs(output) do
+		if isScalar(value) then
+			fn(key, value)
+		end
+	end
+	if type(output.Minion) == "table" then
+		for key, value in pairs(output.Minion) do
+			if isScalar(value) then
+				fn("Minion." .. key, value)
+			end
+		end
+	end
+end
+
+local function lookupStat(output, key)
+	local minionKey = key:match("^Minion%.(.+)$")
+	if minionKey then
+		return type(output.Minion) == "table" and output.Minion[minionKey] or nil
+	end
+	return output[key]
+end
+
 methods.get_stats = function(params)
 	ensureBuildLoaded()
 	local output = build.calcsTab.mainOutput
 	local stats = { }
 	if params and params.fields then
 		for _, key in ipairs(params.fields) do
-			stats[key] = scalarOrNull(output[key])
+			stats[key] = scalarOrNull(lookupStat(output, key))
 		end
 	else
-		for key, value in pairs(output) do
-			if isScalar(value) then
-				stats[key] = value
-			end
-		end
+		eachScalarStat(output, function(key, value)
+			stats[key] = value
+		end)
 	end
 	return { stats = stats }
 end
@@ -535,11 +558,9 @@ end
 methods.list_stat_keys = function()
 	ensureBuildLoaded()
 	local keys = json.array({ })
-	for key, value in pairs(build.calcsTab.mainOutput) do
-		if isScalar(value) then
-			keys[#keys + 1] = key
-		end
-	end
+	eachScalarStat(build.calcsTab.mainOutput, function(key)
+		keys[#keys + 1] = key
+	end)
 	table.sort(keys)
 	return { keys = keys }
 end
