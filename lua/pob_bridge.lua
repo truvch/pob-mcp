@@ -11,7 +11,7 @@
 -- installs exclude that file (manifest.cfg's [program] exclude-files).
 -- Differences from the original:
 --   * stdout is reserved for JSON-RPC frames; ConPrintf/print go to stderr.
---   * Deflate/Inflate are real (LuaJIT FFI + zlib, raw deflate/wbits=-15)
+--   * Deflate/Inflate are real (LuaJIT FFI + zlib; zlib-wrapped like real PoB codes, raw deflate accepted on read)
 --     instead of no-op stubs -- Timeless Jewel data and build import/export
 --     codes both depend on them.
 --   * continuousIntegrationMode is left off, so ModCache.lua loads normally
@@ -220,7 +220,7 @@ function require(name)
 end
 
 -- ===========================================================================
--- Real Deflate/Inflate via LuaJIT FFI + zlib (raw deflate, wbits=-15).
+-- Real Deflate/Inflate via LuaJIT FFI + zlib (zlib-wrapped output; zlib, gzip or raw input).
 --
 -- Needed for: build import/export codes (paste-code and share-code flows)
 -- and Timeless Jewel lookup tables (src/Modules/DataLegionLookUpTableHelper.lua),
@@ -290,7 +290,8 @@ local ZLIB_VERSION = "1.2.11" -- only the major digit is actually checked by zli
 local function ffiDeflate(data)
 	if not zlib then error("zlib is not available on this system", 0) end
 	local strm = ffi.new("pob_mcp_z_stream")
-	local ret = zlib.deflateInit2_(strm, 9, Z_DEFLATED, -15, 8, 0, ZLIB_VERSION, ffi.sizeof(strm))
+	-- windowBits 15 = zlib-wrapped, which is what real PoB build codes use (they start with "eN").
+	local ret = zlib.deflateInit2_(strm, 9, Z_DEFLATED, 15, 8, 0, ZLIB_VERSION, ffi.sizeof(strm))
 	if ret ~= Z_OK then error("deflateInit2_ failed: code " .. ret, 0) end
 	local inBuf = ffi.new("uint8_t[?]", #data, data)
 	strm.next_in = inBuf
@@ -315,10 +316,10 @@ local function ffiDeflate(data)
 	return table.concat(chunks)
 end
 
-local function ffiInflate(data)
+local function ffiInflate(data, windowBits)
 	if not zlib then error("zlib is not available on this system", 0) end
 	local strm = ffi.new("pob_mcp_z_stream")
-	local ret = zlib.inflateInit2_(strm, -15, ZLIB_VERSION, ffi.sizeof(strm))
+	local ret = zlib.inflateInit2_(strm, windowBits, ZLIB_VERSION, ffi.sizeof(strm))
 	if ret ~= Z_OK then error("inflateInit2_ failed: code " .. ret, 0) end
 	local inBuf = ffi.new("uint8_t[?]", #data, data)
 	strm.next_in = inBuf
@@ -359,7 +360,13 @@ function Deflate(data)
 	return ""
 end
 function Inflate(data)
-	local ok, result = pcall(ffiInflate, data)
+	-- 47 = 15 + 32: auto-detect zlib or gzip headers (real PoB build codes are zlib-wrapped).
+	-- Fall back to raw deflate (-15) for data written by older pob-mcp versions.
+	local ok, result = pcall(ffiInflate, data, 47)
+	if ok and result ~= "" then
+		return result
+	end
+	ok, result = pcall(ffiInflate, data, -15)
 	if ok then
 		return result
 	end

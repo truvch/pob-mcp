@@ -100,6 +100,26 @@ async def test_save_and_reload_round_trip(bridge: BridgeProcess) -> None:
 
 
 @pytest.mark.asyncio
+async def test_build_codes_use_real_pob_zlib_format(bridge: BridgeProcess) -> None:
+    """Real PoB / pobb.in / maxroll codes are zlib-wrapped (they start with "eN"),
+    not raw deflate. Loading one must work, and codes we export must use the same
+    format so the desktop app can import them."""
+    import base64
+    import zlib
+
+    await bridge.call("new_build", {"name": "pob-mcp test"})
+    xml = (await bridge.call("save_build_xml"))["xml"]
+    real_style = base64.urlsafe_b64encode(zlib.compress(xml.encode("utf-8"), 9)).decode()
+    assert real_style.startswith("eN")
+    await bridge.call("load_build_code", {"code": real_style})
+    assert "Life" in (await bridge.call("get_stats"))["stats"]
+
+    exported = (await bridge.call("save_build_code"))["code"]
+    padded = exported.replace("-", "+").replace("_", "/") + "=" * (-len(exported) % 4)
+    assert b"<PathOfBuilding" in zlib.decompress(base64.b64decode(padded))
+
+
+@pytest.mark.asyncio
 async def test_list_config_options_is_nonempty(bridge: BridgeProcess) -> None:
     result = await bridge.call("list_config_options")
     assert len(result["options"]) > 10
