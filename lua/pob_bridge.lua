@@ -775,7 +775,7 @@ end
 
 methods.create_spec = function(params)
 	ensureBuildLoaded()
-	local newSpec = new("PassiveSpec", build, build.spec.treeVersion)
+	local newSpec = new("PassiveSpec"):PassiveSpec(build, build.spec.treeVersion)
 	newSpec.title = (params and params.title) or "New Tree"
 	newSpec:SelectClass(build.spec.curClassId)
 	newSpec:SelectAscendClass(build.spec.curAscendClassId)
@@ -929,7 +929,7 @@ end
 methods.equip_item_raw = function(params)
 	ensureBuildLoaded()
 	if not params or not params.text then error("params.text (raw item text) is required", 0) end
-	local item = new("Item", params.text)
+	local item = new("Item"):Item(params.text)
 	item:BuildAndParseRaw()
 	if not item.base then
 		error("could not parse item text (unrecognised base type or format)", 0)
@@ -1108,7 +1108,7 @@ local function getUniquesForSlot(slotName)
 	for _, list in pairs(data.uniques) do
 		for _, raw in ipairs(list) do
 			local ok = pcall(function()
-				local item = new("Item", raw)
+				local item = new("Item"):Item(raw)
 				item:BuildAndParseRaw()
 				if item.base then
 					local ok2, primarySlot = pcall(function() return item:GetPrimarySlot() end)
