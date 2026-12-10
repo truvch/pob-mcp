@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -63,9 +64,17 @@ class BridgeProcess:
         env["LUA_PATH"] = f"{runtime_dir}/lua/?.lua;{runtime_dir}/lua/?/init.lua;;"
         env["LUA_CPATH"] = f"{runtime_dir}/?.dll;{runtime_dir}/?.so;;"
         env["POB_MCP_ZLIB_PATH"] = self._zlib_path or f"{runtime_dir}/zlib1.dll"
-        logger.info("starting bridge: %s %s (cwd=%s)", self._luajit_path, BRIDGE_LUA_PATH, self._pob.src_dir)
+        # Prefer PoB's own bundled LuaJIT (lua51.dll) when it is there: newer PoB releases
+        # use syntax extensions (`+=`, `?.`) that stock LuaJIT cannot parse.
+        # Set POB_MCP_LUA_HOST=luajit to force the external luajit executable instead.
+        pob_lua_dll = Path(runtime_dir) / "lua51.dll"
+        if os.environ.get("POB_MCP_LUA_HOST", "").lower() != "luajit" and pob_lua_dll.is_file():
+            argv = [sys.executable, str(Path(__file__).with_name("pob_lua_host.py")), str(pob_lua_dll)]
+        else:
+            argv = [self._luajit_path]
+        logger.info("starting bridge: %s %s (cwd=%s)", argv, BRIDGE_LUA_PATH, self._pob.src_dir)
         self._proc = await asyncio.create_subprocess_exec(
-            self._luajit_path,
+            *argv,
             str(BRIDGE_LUA_PATH),
             cwd=str(self._pob.src_dir),
             stdin=asyncio.subprocess.PIPE,
