@@ -1,128 +1,161 @@
-"""Candidate move generators for the optimizer.
+"""Candidate moves for the optimizer.
 
-Each generator produces a bounded list of `Move`s -- a label plus an async
-`apply(bridge)` that performs the change (and its own recalculation, via the
-bridge's normal RPC methods). The engine is responsible for snapshotting
-before trying a move and rolling back after scoring it, so generators don't
-need to worry about undoing anything themselves, including partial failures
-partway through a multi-step move (e.g. a gem swap that removes the old gem
-successfully but fails to add the replacement).
-"""
+A `Move` pairs a what-if candidate (what to evaluate) with the bridge calls
+that make the change for real (what to run if it wins)."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field
 
 from ..bridge import BridgeProcess
+from .evaluate import Candidate
 
-ApplyFn = Callable[[BridgeProcess], Awaitable[None]]
+Command = tuple[str, dict]
+
+# Slots where a passive stat item belongs. Swap weapons, flasks and charms are left alone.
+GEAR_SLOTS = (
+    "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt",
+)  # fmt: skip
 
 
 @dataclass
 class Move:
     label: str
     kind: str
-    apply: ApplyFn
+    candidate: Candidate
+    commands: list[Command] = field(default_factory=list)
+    points: int = 0
+    ascendancy_points: int = 0
+
+    def fits(self, points: int, ascendancy_points: int) -> bool:
+        return (self.points <= 0 or self.points <= points) and (
+            self.ascendancy_points <= 0 or self.ascendancy_points <= ascendancy_points
+        )
 
 
-async def generate_tree_moves(bridge: BridgeProcess, search_radius: int, limit: int = 40) -> list[Move]:
-    """Additive-only: allocate one more reachable Notable/Keystone. Does not
-    consider deallocating/respeccing existing nodes -- that combinatorial
-    space is out of scope for this heuristic search."""
-    moves: list[Move] = []
-    for node_type in ("Notable", "Keystone"):
-        search = await bridge.call("search_tree", {"type": node_type, "limit": 400})
-        for node in search["nodes"]:
-            if node["allocated"]:
-                continue
-            cost = node.get("pathCost")
-            if cost is None or cost > search_radius:
-                continue
-            node_id = node["id"]
-            label = f"Allocate '{node['name']}' (+{cost} pt{'s' if cost != 1 else ''})"
+async def tree_moves(bridge: BridgeProcess, radius: int, attribute: str) -> tuple[list[Move], list[Move]]:
+    """Return (additions, removals). Pairing them into respecs is the engine's job."""
+    found = await bridge.call("tree_candidates", {"radius": radius})
+    additions = [
+        Move(
+            label=f"Allocate '{n['name']}' ({n['cost']} pt{'s' if n['cost'] != 1 else ''})",
+            kind="tree",
+            candidate={"add": [n["id"]], "attribute": attribute},
+            commands=[("alloc_node", {"id": n["id"], "attribute": attribute})],
+            points=0 if n["ascendancy"] else n["cost"],
+            ascendancy_points=n["cost"] if n["ascendancy"] else 0,
+        )
+        for n in found["additions"]
+    ]
+    removals = [
+        Move(
+            label=f"Refund '{n['name']}' ({n['refund']} pt{'s' if n['refund'] != 1 else ''})",
+            kind="tree",
+            candidate={"remove": [n["id"]]},
+            commands=[("dealloc_node", {"id": n["id"]})],
+            points=0 if n["ascendancy"] else -n["refund"],
+            ascendancy_points=-n["refund"] if n["ascendancy"] else 0,
+        )
+        for n in found["removals"]
+    ]
+    return additions, removals
 
-            async def apply(bridge: BridgeProcess, node_id: int = node_id) -> None:
-                await bridge.call("alloc_node", {"id": node_id})
 
-            moves.append(Move(label=label, kind="tree", apply=apply))
-    moves.sort(key=lambda m: m.label)
-    return moves[:limit]
+def respec_move(removal: Move, addition: Move) -> Move:
+    return Move(
+        label=f"{removal.label}, then {addition.label[0].lower()}{addition.label[1:]}",
+        kind="respec",
+        candidate={**addition.candidate, **removal.candidate},
+        commands=removal.commands + addition.commands,
+        points=removal.points + addition.points,
+        ascendancy_points=removal.ascendancy_points + addition.ascendancy_points,
+    )
 
 
-async def generate_gem_moves(bridge: BridgeProcess, supports_per_group: int = 8) -> list[Move]:
-    """Swap-only: replace an existing support gem with another PoB considers
-    valid for the group's active skill, at the same level/quality. Skips each
-    group's first gem (assumed to be the active skill itself)."""
-    moves: list[Move] = []
-    skills = await bridge.call("get_skills")
-    for group in skills["socketGroups"]:
+async def gem_slots(bridge: BridgeProcess) -> list[dict]:
+    """Support gems that may be swapped: every support in an enabled group. The skill itself never is."""
+    slots = []
+    for group in (await bridge.call("get_skills"))["socketGroups"]:
         if not group["enabled"]:
             continue
-        group_index = group["index"]
-        try:
-            valid = await bridge.call("list_valid_supports", {"groupIndex": group_index})
-        except Exception:
-            continue
-        candidates = valid.get("supports", [])[:supports_per_group]
-        if not candidates:
-            continue
-        for gem in group["gems"][1:]:
-            gem_index = gem["index"]
-            level = gem.get("level") or 20
-            quality = gem.get("quality") or 0
-            current_gem_id = gem.get("gemId")
-            for candidate in candidates:
-                if candidate["gemId"] == current_gem_id:
-                    continue
+        supports = (await bridge.call("list_valid_supports", {"groupIndex": group["index"]})).get("supports", [])
+        support_ids = {s["gemId"] for s in supports}
+        in_group = {g["gemId"] for g in group["gems"]}
+        for gem in group["gems"]:
+            if gem["gemId"] in support_ids:
+                options = [s for s in supports if s["gemId"] not in in_group]
+                slots.append({"group": group["index"], "gem": gem, "options": options})
+    return slots
 
-                async def apply(
-                    bridge: BridgeProcess,
-                    group_index: int = group_index,
-                    gem_index: int = gem_index,
-                    gem_id: str = candidate["gemId"],
-                    level: int = level,
-                    quality: int = quality,
-                ) -> None:
-                    await bridge.call("remove_gem", {"groupIndex": group_index, "gemIndex": gem_index})
-                    await bridge.call(
-                        "add_gem", {"groupIndex": group_index, "gemId": gem_id, "level": level, "quality": quality}
-                    )
 
-                moves.append(
-                    Move(
-                        label=f"Group {group_index}: swap gem #{gem_index} for '{candidate['name']}'",
-                        kind="gem",
-                        apply=apply,
-                    )
-                )
+def gem_moves(slot: dict, only: Collection[str] | None = None) -> list[Move]:
+    group, gem = slot["group"], slot["gem"]
+    moves = []
+    for option in slot["options"]:
+        if only is not None and option["gemId"] not in only:
+            continue
+        gem_args = {"gemId": option["gemId"], "level": gem.get("level") or 1, "quality": gem.get("quality") or 0}
+        moves.append(
+            Move(
+                label=f"Group {group}: swap '{gem.get('nameSpec')}' for '{option['name']}'",
+                kind="gem",
+                candidate={"gem": {"group": group, "index": gem["index"], **gem_args}},
+                commands=[
+                    ("remove_gem", {"groupIndex": group, "gemIndex": gem["index"]}),
+                    ("add_gem", {"groupIndex": group, "index": gem["index"], **gem_args}),
+                ],
+            )
+        )
     return moves
 
 
-async def generate_item_moves(bridge: BridgeProcess, candidates_per_slot: int = 12) -> list[Move]:
-    """Swap-only: replace an equipped item with another unique from PoB's
-    bundled local database that fits the same slot. No trade/market pricing,
-    no rare-item crafting search. Jewel sockets are not meaningfully matched
-    by this (their slot names don't line up with unique GetPrimarySlot()
-    values), so in practice this only produces gear moves -- which is the
-    intended, documented scope."""
-    moves: list[Move] = []
-    slots = (await bridge.call("list_slots"))["slots"]
+async def item_moves(
+    bridge: BridgeProcess, slots: list[str], max_level: int | None, allowed_names: Collection[str] | None = None
+) -> list[Move]:
+    """Uniques from PoB's database that fit each slot. `allowed_names` filters by price."""
+    equipped = {s["slot"]: s.get("itemName") or "" for s in (await bridge.call("list_slots"))["slots"]}
+    moves = []
     for slot in slots:
-        slot_name = slot["slot"]
-        current_name = slot.get("itemName")
-        try:
-            result = await bridge.call("list_uniques_for_slot", {"slot": slot_name, "limit": candidates_per_slot})
-        except Exception:
-            continue
-        for candidate in result.get("items", []):
-            if candidate["name"] == current_name:
+        found = await bridge.call("list_uniques_for_slot", {"slot": slot, "limit": 1000, "maxLevel": max_level})
+        for item in found["items"]:
+            if equipped.get(slot, "").startswith(item["name"]):
                 continue
-            raw = candidate["raw"]
-            name = candidate["name"]
+            if allowed_names is not None and item["name"] not in allowed_names:
+                continue
+            moves.append(
+                Move(
+                    label=f"Equip '{item['name']}' in {slot}",
+                    kind="jewel" if slot.startswith("Jewel ") else "item",
+                    candidate={"item": {"slot": slot, "text": item["raw"]}},
+                    commands=[("equip_item_raw", {"text": item["raw"], "slot": slot})],
+                )
+            )
+    return moves
 
-            async def apply(bridge: BridgeProcess, slot_name: str = slot_name, raw: str = raw) -> None:
-                await bridge.call("equip_item_raw", {"text": raw, "slot": slot_name})
 
-            moves.append(Move(label=f"Equip '{name}' in {slot_name}", kind="item", apply=apply))
+async def config_moves(bridge: BridgeProcess, options: list[str]) -> list[Move]:
+    """Toggle checkboxes / try every list value, only for options the caller named."""
+    known = {o["var"]: o for o in (await bridge.call("list_config_options"))["options"]}
+    current = (await bridge.call("get_config"))["config"]
+    moves = []
+    for var in options:
+        option = known.get(var)
+        if option is None:
+            raise ValueError(f"unknown config option {var!r} (see list_config_options)")
+        if option["type"] == "check":
+            values: list = [not current.get(var, False)]
+        elif option["type"] == "list":
+            values = [v["val"] for v in option.get("list", []) if v["val"] != current.get(var)]
+        else:
+            raise ValueError(f"config option {var!r} is a {option['type']}; only check and list options can be searched")
+        for value in values:
+            moves.append(
+                Move(
+                    label=f"Set {option.get('label') or var} to {value}",
+                    kind="config",
+                    candidate={"config": {var: value}},
+                    commands=[("set_config", {"var": var, "value": value})],
+                )
+            )
     return moves

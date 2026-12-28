@@ -123,7 +123,7 @@ function DrawStringCursorIndex(height, font, text, cursorX, cursorY)
 	return 0
 end
 function StripEscapes(text)
-	return text:gsub("%^%d",""):gsub("%^x%x%x%x%x%x%x","")
+	return (text:gsub("%^%d",""):gsub("%^x%x%x%x%x%x%x",""))
 end
 function GetAsyncCount()
 	return 0
@@ -683,7 +683,22 @@ methods.alloc_node = function(params)
 	if not id then error("params.id (node id) is required", 0) end
 	local node = build.spec.nodes[id]
 	if not node then error("unknown node id " .. tostring(params.id), 0) end
-	build.spec:AllocNode(node)
+	if node.alloc then error("node " .. id .. " is already allocated", 0) end
+	local spec = build.spec
+	local weaponSet = tonumber(params.weaponSet) or 0
+	if weaponSet < 0 or weaponSet > 3 then error("weaponSet must be 0 (both), 1, 2 or 3", 0) end
+	local previousMode, previousAttribute = spec.allocMode, spec.attributeIndex
+	if params.attribute then
+		local index = ({ strength = 1, dexterity = 2, intelligence = 3 })[tostring(params.attribute):lower()]
+		if not index then error("attribute must be Strength, Dexterity or Intelligence", 0) end
+		spec.attributeIndex = index
+	end
+	spec.allocMode = weaponSet
+	local ok, err = pcall(spec.AllocNode, spec, node)
+	spec.allocMode, spec.attributeIndex = previousMode, previousAttribute
+	if not ok then error(err, 0) end
+	-- PoB ignores impossible allocations without saying so.
+	if not node.alloc then error("node " .. id .. " cannot be allocated from the current tree", 0) end
 	refreshBuild()
 	return { ok = true }
 end
@@ -694,6 +709,7 @@ methods.dealloc_node = function(params)
 	if not id then error("params.id (node id) is required", 0) end
 	local node = build.spec.nodes[id]
 	if not node then error("unknown node id " .. tostring(params.id), 0) end
+	if not node.alloc then error("node " .. id .. " is not allocated", 0) end
 	build.spec:DeallocNode(node)
 	refreshBuild()
 	return { ok = true }
@@ -962,19 +978,26 @@ methods.equip_item_raw = function(params)
 	if not item.base then
 		error("could not parse item text (unrecognised base type or format)", 0)
 	end
-	build.itemsTab:AddItem(item, true)
 	local slotName = params.slot
-	if not slotName then
+	if slotName then
+		if not build.itemsTab.slots[slotName] then error("unknown slot " .. tostring(slotName), 0) end
+		if not build.itemsTab:IsItemValidForSlot(item, slotName) then
+			error((item.name or "item") .. " cannot be equipped in " .. slotName, 0)
+		end
+	else
+		-- Prefer an empty slot, then fall back to replacing the first one that fits.
 		for _, slot in ipairs(build.itemsTab.orderedSlots) do
-			if build.itemsTab:IsItemValidForSlot(item, slot.slotName) then
-				slotName = slot.slotName
-				break
+			if slot:IsShown() and build.itemsTab:IsItemValidForSlot(item, slot.slotName) then
+				slotName = slotName or slot.slotName
+				if (slot.selItemId or 0) == 0 then
+					slotName = slot.slotName
+					break
+				end
 			end
 		end
+		if not slotName then error("no compatible slot found for this item; pass a slot explicitly", 0) end
 	end
-	if not slotName or not build.itemsTab.slots[slotName] then
-		error("no compatible slot found for this item; pass params.slot explicitly", 0)
-	end
+	build.itemsTab:AddItem(item, true)
 	build.itemsTab.slots[slotName]:SetSelItemId(item.id)
 	refreshBuild()
 	return { ok = true, itemId = item.id, slot = slotName, itemName = item.name }
@@ -1013,6 +1036,7 @@ methods.get_skills = function()
 			slot = group.slot or json.null,
 			gems = gems,
 			isMainSkill = (build.mainSocketGroup == i),
+			includeInFullDPS = group.includeInFullDPS == true,
 		}
 	end
 	return { socketGroups = groups, mainSocketGroup = build.mainSocketGroup or json.null }
@@ -1023,6 +1047,7 @@ methods.add_socket_group = function(params)
 	local newGroup = {
 		label = (params and params.label) or "",
 		enabled = true,
+		includeInFullDPS = false,
 		gemList = { },
 	}
 	if params and params.slot then
@@ -1040,6 +1065,7 @@ methods.set_main_skill = function(params)
 	ensureBuildLoaded()
 	local index = tonumber(params and params.index)
 	if not index then error("params.index is required", 0) end
+	if not build.skillsTab.socketGroupList[index] then error("unknown socket group index " .. tostring(params.index), 0) end
 	build.mainSocketGroup = index
 	refreshBuild()
 	return { ok = true }
@@ -1067,12 +1093,30 @@ methods.set_gem = function(params)
 	return { ok = true }
 end
 
+methods.set_socket_group = function(params)
+	ensureBuildLoaded()
+	if not params or not params.groupIndex then error("params.groupIndex is required", 0) end
+	local group = requireGroup(params.groupIndex)
+	if params.enabled ~= nil and params.enabled ~= json.null then group.enabled = params.enabled end
+	if params.includeInFullDPS ~= nil and params.includeInFullDPS ~= json.null then group.includeInFullDPS = params.includeInFullDPS end
+	if params.label and params.label ~= json.null then group.label = params.label end
+	build.skillsTab:ProcessSocketGroup(group)
+	refreshBuild()
+	return { ok = true }
+end
+
 methods.add_gem = function(params)
 	ensureBuildLoaded()
 	if not params or not params.groupIndex or not (params.gemId or params.skillId) then
 		error("params.groupIndex and params.gemId (or params.skillId) are required", 0)
 	end
 	local group = requireGroup(params.groupIndex)
+	if params.gemId and not data.gems[params.gemId] then
+		error("unknown gem id " .. tostring(params.gemId) .. " (use list_gems)", 0)
+	end
+	if not params.gemId and not data.skills[params.skillId] then
+		error("unknown skill id " .. tostring(params.skillId), 0)
+	end
 	local gemInstance = {
 		nameSpec = params.nameSpec or "",
 		gemId = params.gemId,
@@ -1080,11 +1124,15 @@ methods.add_gem = function(params)
 		level = tonumber(params.level) or 1,
 		quality = tonumber(params.quality) or 0,
 		enabled = true,
+		-- PoB saves these as strings: left out, they become "nil", which it reads back as off.
+		enableGlobal1 = true, enableGlobal2 = true,
+		count = 1, corruptLevel = 0, corrupted = false,
 	}
-	table.insert(group.gemList, gemInstance)
+	local index = math.min(tonumber(params.index) or #group.gemList + 1, #group.gemList + 1)
+	table.insert(group.gemList, index, gemInstance)
 	build.skillsTab:ProcessSocketGroup(group)
 	refreshBuild()
-	return { ok = true, gemIndex = #group.gemList }
+	return { ok = true, gemIndex = index }
 end
 
 methods.remove_gem = function(params)
@@ -1124,45 +1172,6 @@ methods.list_valid_supports = function(params)
 	return { supports = results }
 end
 
--- Cache of slot -> matching bundled unique items, built lazily on first
--- request per slot (data.uniques doesn't change during a session, and
--- parsing every raw unique's item text is comparatively expensive).
-local uniqueSlotCache = { }
-local function getUniquesForSlot(slotName)
-	if uniqueSlotCache[slotName] then
-		return uniqueSlotCache[slotName]
-	end
-	local matches = { }
-	for _, list in pairs(data.uniques) do
-		for _, raw in ipairs(list) do
-			local ok = pcall(function()
-				local item = new("Item"):Item(raw)
-				item:BuildAndParseRaw()
-				if item.base then
-					local ok2, primarySlot = pcall(function() return item:GetPrimarySlot() end)
-					if ok2 and primarySlot == slotName then
-						matches[#matches + 1] = { name = item.name, raw = raw }
-					end
-				end
-			end)
-		end
-	end
-	uniqueSlotCache[slotName] = matches
-	return matches
-end
-
-methods.list_uniques_for_slot = function(params)
-	ensureBuildLoaded()
-	if not params or not params.slot then error("params.slot is required", 0) end
-	local matches = getUniquesForSlot(params.slot)
-	local limit = tonumber(params.limit) or 60
-	local out = json.array({ })
-	for i = 1, math.min(limit, #matches) do
-		out[i] = { name = matches[i].name, raw = matches[i].raw }
-	end
-	return { items = out, total = #matches }
-end
-
 methods.list_config_options = function()
 	local varList = LoadModule("Modules/ConfigOptions")
 	local options = json.array({ })
@@ -1172,7 +1181,7 @@ methods.list_config_options = function()
 			if opt.list then
 				local list = json.array({ })
 				for _, e in ipairs(opt.list) do
-					list[#list + 1] = { val = tostring(e.val), label = e.label }
+					list[#list + 1] = { val = isScalar(e.val) and e.val or tostring(e.val), label = e.label }
 				end
 				entry.list = list
 			end
@@ -1218,8 +1227,9 @@ methods.sanity_check = function()
 		warnings[#warnings + 1] = string.format(fmt, ...)
 	end
 	for _, res in ipairs({ "FireResist", "ColdResist", "LightningResist" }) do
-		if output[res] and output[res] < 75 then
-			warn("%s is %.0f%%, below the 75%% cap", res, output[res])
+		local missing = output["Missing" .. res] or 0
+		if missing > 0 then
+			warn("%s is %.0f%%, %.0f%% below its cap", res, output[res], missing)
 		end
 	end
 	if output.ChaosResist and output.ChaosResist < 0 then
@@ -1231,8 +1241,14 @@ methods.sanity_check = function()
 	if output.EnergyShield and output.EnergyShield > 0 and output.Life and output.Life < 200 and not output.ChaosInoculation then
 		warn("Low-life/CI-style build detected without full Chaos Inoculation coverage; verify chaos damage handling")
 	end
+	for _, line in ipairs(build.controls.warnings.lines) do
+		warnings[#warnings + 1] = StripEscapes(line)
+	end
 	return { warnings = warnings }
 end
+
+local loadAnalysis = assert(loadfile(scriptDir .. "/pob_analysis.lua"))
+loadAnalysis(json, methods, function() return build end, ensureBuildLoaded, refreshBuild, { isScalar = isScalar, lookupStat = lookupStat })
 
 -- ===========================================================================
 -- JSON-RPC stdio loop

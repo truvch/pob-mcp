@@ -12,7 +12,8 @@ from mcp.server.mcpserver import MCPServer
 
 from .app_context import AppContext
 from .bridge import BridgeManager
-from .locate import locate_luajit, locate_pob
+from .economy import Economy
+from .locate import LuaJitNotFoundError, has_bundled_runtime, locate_luajit, locate_pob
 
 logging.basicConfig(
     level=os.environ.get("POB_MCP_LOG_LEVEL", "INFO"),
@@ -24,14 +25,21 @@ logger = logging.getLogger("pob_mcp.server")
 @asynccontextmanager
 async def app_lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     pob = locate_pob()
-    luajit = locate_luajit()
-    logger.info("using Path of Building (%s mode) at %s", pob.mode, pob.src_dir)
-    logger.info("using luajit at %s", luajit)
-    manager = BridgeManager(pob, luajit)
     try:
-        yield AppContext(manager=manager)
+        luajit: str | None = locate_luajit()
+    except LuaJitNotFoundError:
+        if not has_bundled_runtime(pob):
+            raise
+        luajit = None
+    logger.info("using Path of Building (%s mode) at %s", pob.mode, pob.src_dir)
+    logger.info("external luajit: %s", luajit or "none (using PoB's bundled runtime)")
+    manager = BridgeManager(pob, luajit)
+    economy = Economy()
+    try:
+        yield AppContext(manager=manager, economy=economy)
     finally:
         await manager.close()
+        await economy.close()
 
 
 mcp = MCPServer(
@@ -39,16 +47,12 @@ mcp = MCPServer(
     title="Path of Building - PoE2",
     instructions=(
         "Load, inspect, modify, and optimize Path of Exile 2 builds using Path of Building's real "
-        "calculation engine (not a reimplementation). Start with load_build, passing a PoB export "
-        "code, a pobb.in/Maxroll/poe.ninja/poe2db.tw/Pastebin.com/Rentry.co link, or a local .xml "
-        "build file path. Then use get_stats/get_character/get_tree_state/get_items/get_skills/"
-        "get_config/sanity_check to inspect it, search_tree/node_info to explore the passive tree, "
-        "alloc_node/dealloc_node/select_class/equip_item_raw/unequip_item/set_gem/add_gem/"
-        "remove_gem/set_main_skill/set_config to change it, list_specs/list_item_sets (and "
-        "select/create/copy/rename/delete for each) to manage a build's alternate passive tree "
-        "specs and gear sets, compare_builds to diff two builds, export_build to get XML or a "
-        "shareable code back out, and optimize_build to run a goal-directed (damage/defence/"
-        "balanced) search over the tree, support gems, and local unique items."
+        "calculation engine (not a reimplementation). Start with load_build (PoB code, build-site link or "
+        ".xml path), import_character (game API JSON) or new_build. To answer 'would X be better?', use "
+        "what_if: it is fast and never changes the build. rank_nodes, find_unique_upgrades and craft_rare "
+        "search for specific upgrades; optimize_build combines them. Tools that change the build report "
+        "the headline stats that moved; use get_stats for any other stat. Every number comes from PoB "
+        "under the current configuration (get_config/set_config), so state the assumptions that matter."
     ),
     lifespan=app_lifespan,
 )
@@ -56,6 +60,7 @@ mcp = MCPServer(
 # Imported after `mcp` is constructed: each module's register() attaches its
 # tools to this instance.
 from . import (  # noqa: E402
+    tools_analysis,
     tools_compare,
     tools_export,
     tools_inspect,
@@ -70,6 +75,7 @@ tools_inspect.register(mcp)
 tools_mutate.register(mcp)
 tools_treesearch.register(mcp)
 tools_specs.register(mcp)
+tools_analysis.register(mcp)
 tools_compare.register(mcp)
 tools_export.register(mcp)
 tools_local.register(mcp)

@@ -161,6 +161,11 @@ def locate_builds_dir(pob: PobInstall, explicit: str | os.PathLike[str] | None =
     return None
 
 
+def has_bundled_runtime(pob: PobInstall) -> bool:
+    """Whether PoB's own patched LuaJIT can host the bridge (see pob_lua_host.py)."""
+    return platform.system() == "Windows" and (pob.runtime_dir / "lua51.dll").is_file()
+
+
 def locate_luajit(explicit: str | os.PathLike[str] | None = None) -> str:
     """Resolve a LuaJIT interpreter. PoB's own bundled runtime is a DLL used by
     its GUI host, not a standalone CLI, so a system LuaJIT (5.1-compatible)

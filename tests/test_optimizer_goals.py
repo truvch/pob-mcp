@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from pob_mcp.optimizer.goals import damage_score, defence_score, make_scorer
+from pob_mcp.optimizer.goals import damage_score, defence_score, make_scorer, shortfall
 
 
 def test_damage_score_prefers_combined_dps_over_total_dps() -> None:
@@ -37,6 +37,11 @@ def test_defence_score_penalizes_uncapped_resistances() -> None:
     assert defence_score(uncapped) < defence_score(capped)
 
 
+def test_defence_score_rewards_life_even_with_terrible_resistances() -> None:
+    resists = {"MissingFireResist": 135.0, "MissingColdResist": 135.0, "MissingLightningResist": 135.0}
+    assert defence_score({"Life": 1100.0, **resists}) > defence_score({"Life": 1000.0, **resists}) > 0
+
+
 def test_make_scorer_damage_and_defence() -> None:
     stats = {"CombinedDPS": 10.0, "Life": 500.0}
     assert make_scorer("damage", stats)(stats) == damage_score(stats)
@@ -55,6 +60,11 @@ def test_make_scorer_balanced_rewards_improvement_on_both_axes() -> None:
     improved = {"CombinedDPS": 150.0, "Life": 1100.0}
     scorer = make_scorer("balanced", baseline, dps_weight=0.5, defence_weight=0.5)
     assert scorer(improved) > 0
+
+
+def test_shortfall_counts_missing_attributes_and_spirit() -> None:
+    assert shortfall({"Str": 50, "ReqStr": 40, "SpiritUnreserved": 5}) == 0
+    assert shortfall({"Str": 50, "ReqStr": 60, "Dex": 0, "ReqDex": 5, "SpiritUnreserved": -3}) == 18
 
 
 def test_make_scorer_rejects_unknown_goal() -> None:

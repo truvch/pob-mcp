@@ -9,12 +9,18 @@ from dataclasses import dataclass
 from mcp.server.mcpserver import Context
 
 from .bridge import BridgeManager
+from .economy import Economy
 
 
 @dataclass
 class AppContext:
     manager: BridgeManager
+    economy: Economy
 
 
 def get_manager(ctx: Context) -> BridgeManager:
     return ctx.request_context.lifespan_context.manager
+
+
+def get_economy(ctx: Context) -> Economy:
+    return ctx.request_context.lifespan_context.economy

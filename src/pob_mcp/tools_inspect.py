@@ -3,10 +3,13 @@ skills, config, and sanity checks."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from mcp.server.mcpserver import Context, MCPServer
 
 from .app_context import get_manager
 from .importers import load_build as _load_build_impl
+from .stats import headline
 
 
 def register(mcp: MCPServer) -> None:
@@ -20,10 +23,30 @@ def register(mcp: MCPServer) -> None:
         """
         manager = get_manager(ctx)
         bridge = await manager.primary()
-        await _load_build_impl(bridge, source, name)
-        stats = await bridge.call("get_stats")
-        character = await bridge.call("get_character")
-        return {"loaded": True, "character": character, "stats": stats["stats"]}
+        async with bridge.exclusive():
+            await _load_build_impl(bridge, source, name)
+            stats = await bridge.call("get_stats")
+            character = await bridge.call("get_character")
+        return {"loaded": True, "character": character, "stats": headline(stats["stats"])}
+
+    @mcp.tool()
+    async def import_character(ctx: Context, source: str) -> dict:
+        """Import a live character from the JSON returned by GGG's character API
+        (https://www.pathofexile.com/developer/docs/reference#characters-get), replacing the loaded
+        build. `source` is the JSON text or a path to a .json file. This replaces gear, skills and
+        the passive tree; afterwards check the main skill and configuration, which the game doesn't
+        report."""
+        text = source.strip()
+        if not text.startswith("{"):
+            path = Path(text).expanduser()
+            if path.suffix.lower() != ".json" or not path.is_file():
+                raise ValueError("source must be character JSON or a path to an existing .json file")
+            text = path.read_text(encoding="utf-8")
+        bridge = await get_manager(ctx).primary()
+        async with bridge.exclusive():
+            result = await bridge.call("import_character", {"json": text}, timeout=60)
+            stats = await bridge.call("get_stats")
+        return {**result, "stats": headline(stats["stats"])}
 
     @mcp.tool()
     async def new_build(ctx: Context, name: str | None = None) -> dict:

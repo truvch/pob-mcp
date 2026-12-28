@@ -1,7 +1,7 @@
-"""End-to-end bridge tests against a real `luajit` + Path of Building install.
+"""End-to-end bridge tests against a real Path of Building install.
 
 Skipped automatically if either can't be located (see locate.py) -- e.g. in
-CI or a dev sandbox without LuaJIT installed. Point POB_MCP_SOURCE_DIR (or
+a dev sandbox without PoB. Point POB_MCP_SOURCE_DIR (or
 POB_MCP_INSTALL_DIR) and, if needed, POB_MCP_LUAJIT at a real setup to run
 this for real; see the README's "Verification" section.
 """
@@ -9,31 +9,29 @@ this for real; see the README's "Verification" section.
 from __future__ import annotations
 
 import pytest
+import pytest_asyncio
+from pob_env import needs_pob, new_bridge
 
 from pob_mcp.bridge import BridgeError, BridgeProcess
-from pob_mcp.locate import LuaJitNotFoundError, PobNotFoundError, locate_luajit, locate_pob
 
-try:
-    _pob = locate_pob()
-    _luajit = locate_luajit()
-    _skip_reason = None
-except (PobNotFoundError, LuaJitNotFoundError) as exc:
-    _pob = None
-    _luajit = None
-    _skip_reason = str(exc)
-
-pytestmark = pytest.mark.skipif(_skip_reason is not None, reason=_skip_reason or "")
+pytestmark = [needs_pob, pytest.mark.asyncio(loop_scope="module")]
 
 
-@pytest.fixture
-async def bridge():
-    proc = BridgeProcess(_pob, _luajit)
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def _process():
+    proc = new_bridge()
     await proc.start()
     yield proc
     await proc.stop()
 
 
-@pytest.mark.asyncio
+@pytest_asyncio.fixture(loop_scope="module")
+async def bridge(_process: BridgeProcess) -> BridgeProcess:
+    # Booting PoB takes seconds, a blank build milliseconds, so tests share one process.
+    await _process.call("new_build", {})
+    return _process
+
+
 async def test_ping(bridge: BridgeProcess) -> None:
     result = await bridge.call("ping")
     assert result["ok"] is True
@@ -43,7 +41,6 @@ async def test_ping(bridge: BridgeProcess) -> None:
     assert isinstance(result["buildLoaded"], bool)
 
 
-@pytest.mark.asyncio
 async def test_new_build_and_inspect(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
 
@@ -58,7 +55,6 @@ async def test_new_build_and_inspect(bridge: BridgeProcess) -> None:
     assert tree["allocatedNodeCount"] >= 1  # the class start node is always allocated
 
 
-@pytest.mark.asyncio
 async def test_tree_search_and_alloc_dealloc_round_trip(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     search = await bridge.call("search_tree", {"type": "Notable", "limit": 400})
@@ -88,7 +84,6 @@ async def test_tree_search_and_alloc_dealloc_round_trip(bridge: BridgeProcess) -
     assert info_after["allocated"] is False
 
 
-@pytest.mark.asyncio
 async def test_save_and_reload_round_trip(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     xml = (await bridge.call("save_build_xml"))["xml"]
@@ -99,7 +94,6 @@ async def test_save_and_reload_round_trip(bridge: BridgeProcess) -> None:
     assert "Life" in stats
 
 
-@pytest.mark.asyncio
 async def test_build_codes_use_real_pob_zlib_format(bridge: BridgeProcess) -> None:
     """Real PoB / pobb.in / maxroll codes are zlib-wrapped (they start with "eN"),
     not raw deflate. Loading one must work, and codes we export must use the same
@@ -119,14 +113,12 @@ async def test_build_codes_use_real_pob_zlib_format(bridge: BridgeProcess) -> No
     assert b"<PathOfBuilding" in zlib.decompress(base64.b64decode(padded))
 
 
-@pytest.mark.asyncio
 async def test_list_config_options_is_nonempty(bridge: BridgeProcess) -> None:
     result = await bridge.call("list_config_options")
     assert len(result["options"]) > 10
     assert all(opt["var"] for opt in result["options"]), "every option must carry a settable var id"
 
 
-@pytest.mark.asyncio
 async def test_select_class_rolls_back_cleanly_on_invalid_id(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     before = await bridge.call("get_character")
@@ -138,7 +130,6 @@ async def test_select_class_rolls_back_cleanly_on_invalid_id(bridge: BridgeProce
     assert after == before, "a failed select_class must not leave the build partially changed"
 
 
-@pytest.mark.asyncio
 async def test_select_class_with_valid_id_changes_class(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     classes = (await bridge.call("list_classes"))["classes"]
@@ -151,7 +142,6 @@ async def test_select_class_with_valid_id_changes_class(bridge: BridgeProcess) -
     assert after["className"] == other["name"]
 
 
-@pytest.mark.asyncio
 async def test_add_gem_with_real_gem_id_produces_dps(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     matches = (await bridge.call("list_gems", {"query": "fireball", "onlySupports": False}))["gems"]
@@ -164,7 +154,6 @@ async def test_add_gem_with_real_gem_id_produces_dps(bridge: BridgeProcess) -> N
     assert stats["TotalDPS"] > 0
 
 
-@pytest.mark.asyncio
 async def test_large_response_does_not_break_the_bridge(bridge: BridgeProcess) -> None:
     """Regression test: search_tree with a large limit produces a response well over
     asyncio's default 64KB readline() limit -- must not be misreported as a process crash."""
@@ -175,14 +164,12 @@ async def test_large_response_does_not_break_the_bridge(bridge: BridgeProcess) -
     assert (await bridge.call("ping"))["ok"] is True
 
 
-@pytest.mark.asyncio
 async def test_sanity_check_returns_a_list(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     result = await bridge.call("sanity_check")
     assert isinstance(result["warnings"], list)
 
 
-@pytest.mark.asyncio
 async def test_spec_management_round_trip(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     baseline = await bridge.call("list_specs")
@@ -226,7 +213,6 @@ async def test_spec_management_round_trip(bridge: BridgeProcess) -> None:
         await bridge.call("delete_spec", {"index": remaining[0]["index"]})
 
 
-@pytest.mark.asyncio
 async def test_item_set_management_round_trip(bridge: BridgeProcess) -> None:
     await bridge.call("new_build", {"name": "pob-mcp test"})
     baseline = await bridge.call("list_item_sets")
@@ -265,7 +251,6 @@ async def test_item_set_management_round_trip(bridge: BridgeProcess) -> None:
     assert len(remaining_ids) == 2
 
 
-@pytest.mark.asyncio
 async def test_minion_stats_are_exposed(bridge: BridgeProcess) -> None:
     """Minion builds keep their numbers in output.Minion; TotalDPS is 0 for them.
     get_stats / list_stat_keys must expose those as "Minion.<key>"."""

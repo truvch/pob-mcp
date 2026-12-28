@@ -4,16 +4,9 @@ from __future__ import annotations
 
 from mcp.server.mcpserver import Context, MCPServer
 
-from ..app_context import get_manager
-from .engine import optimize
-
-
-def _filter_stats(stats: dict, fields: list[str] | None) -> dict:
-    """Trim a stats dict to just `fields` (matching get_stats' own filtering), or return it
-    unchanged if no filter was requested."""
-    if not fields:
-        return stats
-    return {key: stats.get(key) for key in fields}
+from ..app_context import get_economy, get_manager
+from ..stats import diff, headline
+from .engine import DEFAULT_SCOPES, Options, optimize
 
 
 def register(mcp: MCPServer) -> None:
@@ -22,76 +15,77 @@ def register(mcp: MCPServer) -> None:
         ctx: Context,
         goal: str = "balanced",
         scope: list[str] | None = None,
-        max_iterations: int = 15,
+        max_changes: int = 15,
+        max_seconds: float = 90,
+        apply: bool = True,
         dps_weight: float = 0.5,
         defence_weight: float = 0.5,
-        tree_search_radius: int = 8,
-        apply: bool = True,
+        tree_radius: int = 8,
+        extra_points: int | None = None,
+        attribute: str = "Strength",
+        config_options: list[str] | None = None,
+        max_price_divine: float | None = None,
+        league: str | None = None,
+        rare_roll: float = 0.5,
+        rare_item_level: int = 82,
         fields: list[str] | None = None,
     ) -> dict:
-        """Iteratively improve the currently loaded build toward a goal, using PoB's real
-        calculation engine to evaluate every candidate change (this is a heuristic greedy local
-        search, not a guaranteed global optimum -- see stoppedReason/appliedMoves in the result).
+        """Improve the loaded build toward a goal, scoring every change with PoB's real engine.
+        A strong heuristic search, not a guarantee of the best possible build.
 
-        goal: "damage" (maximize DPS), "defence" (maximize effective survivability), or "balanced"
-            (weighted combination of both, normalized against this build's own baseline so DPS and
-            EHP scales don't dominate each other -- see dps_weight/defence_weight).
-        scope: which move types to search, any of "tree", "gems", "items" (default: all three).
-            - tree: allocate additional reachable passive nodes. Additive only -- never deallocates
-              or respecs existing nodes.
-            - gems: swap a support gem (never the group's first/main gem) for another PoB considers
-              valid, at the same level/quality.
-            - items: swap an equipped item for another unique from PoB's bundled local item database
-              that fits the same slot. No live trade/market pricing, no rare-item crafting search.
-              Jewel sockets aren't reliably matched by this and are effectively skipped -- use
-              list_uniques_for_slot + equip_item_raw manually to try specific jewels.
-            Configuration options (buffs, enemy stats, etc.) are never searched automatically, so
-            the optimizer can't inflate its score by assuming an unrealistic scenario -- call
-            set_config yourself first if you want to optimize for a specific one.
-        max_iterations: cap on greedy hill-climbing steps; stops earlier once no candidate move
-            improves the score.
-        tree_search_radius: only consider tree nodes within this many passive points of the current
-            allocation, purely as a search-cost bound -- not an enforcement of the build's actual
-            available point budget. Review the total point cost of any suggested allocation before
-            committing to it in-game.
-        apply: if true (default), the best build found is left loaded when this call returns. If
-            false, the original build is restored before returning and this becomes a "preview" run
-            -- read the report, then decide whether to actually apply it.
-        fields: restrict baselineStats/finalStats in the response to these stat keys (same idea as
-            get_stats). Omit to get every scalar stat PoB computed -- useful for a first look, but
-            it's a large response (300+ fields); once you know which ones matter for this build,
-            pass them explicitly. This only trims the report -- scoring during the search always
-            considers the full stat set regardless of this filter.
+        goal: "damage", "defence", or "balanced" (see dps_weight/defence_weight).
+        scope: what may change. Default: tree, respec, gems, items, jewels.
+            tree: allocate reachable notables, keystones and jewel sockets.
+            respec: refund weak branches and spend the points elsewhere.
+            gems: swap support gems (never the skill itself).
+            items: equip uniques. jewels: socket unique jewels into allocated sockets.
+            rares: craft the best rare for each filled gear slot (slower; see rare_roll).
+            config: change only the options named in config_options. Those are assumptions about the
+                fight, not upgrades, so mention them when reporting the result.
+        max_changes / max_seconds: stop limits.
+        apply: False previews the result and leaves the build as it was.
+        tree_radius: farthest node to consider, in points.
+        extra_points: passive points to spend. Default: the points the character has left at its level.
+        attribute: what travel nodes grant (Strength, Dexterity or Intelligence).
+        max_price_divine / league: only consider uniques poe.ninja lists at or below this price.
+        rare_roll: how well crafted affixes roll, 0 (worst) to 1 (perfect).
+        fields: stats to compare in the report. Default: headline stats that changed.
         """
-        manager = get_manager(ctx)
-        bridge = await manager.primary()
-        effective_scope = scope or ["tree", "gems", "items"]
+        bridge = await get_manager(ctx).primary()
+        allowed = None
+        if max_price_divine is not None:
+            economy = get_economy(ctx)
+            prices = await economy.unique_prices(await economy.resolve_league(league))
+            allowed = frozenset(name for name, price in prices.items() if price["divine"] <= max_price_divine)
+        options = Options(
+            goal=goal, scope=tuple(scope or DEFAULT_SCOPES), max_changes=max_changes, max_seconds=max_seconds,
+            dps_weight=dps_weight, defence_weight=defence_weight, tree_radius=tree_radius, extra_points=extra_points,
+            attribute=attribute, config_options=config_options or [], allowed_uniques=allowed,
+            rare_roll=rare_roll, rare_item_level=rare_item_level,
+        )  # fmt: skip
 
-        pre_snapshot = await bridge.snapshot()
-        result = await optimize(
-            bridge,
-            goal,
-            effective_scope,
-            max_iterations=max_iterations,
-            dps_weight=dps_weight,
-            defence_weight=defence_weight,
-            tree_search_radius=tree_search_radius,
-        )
-        if not apply:
-            await bridge.restore(pre_snapshot)
+        async def progress(done: int, total: int, message: str) -> None:
+            await ctx.report_progress(done, total, message)
 
-        baseline_stats = _filter_stats(result.baseline_stats, fields)
-        final_stats = _filter_stats(result.final_stats, fields)
+        async with bridge.exclusive():
+            original = await bridge.snapshot()
+            finished = False
+            try:
+                result = await optimize(bridge, options, progress)
+                finished = True
+            finally:
+                # Also covers cancellation and errors: never leave a half-finished search loaded.
+                if (not apply or not finished) and bridge.running:
+                    await bridge.restore(original)
 
         return {
-            "goal": result.goal,
-            "scope": effective_scope,
+            "goal": goal,
+            "scope": list(options.scope),
             "applied": apply,
-            "iterationsRun": result.iterations_run,
+            "changes": result.applied,
             "stoppedReason": result.stopped_reason,
-            "appliedMoves": result.applied_moves,
-            "baselineScore": result.baseline_score,
-            "finalScore": result.final_score,
-            "baselineStats": baseline_stats,
-            "finalStats": final_stats,
+            "candidatesEvaluated": result.evaluated,
+            "score": {"from": result.baseline_score, "to": result.final_score},
+            "changedStats": diff(result.baseline_stats, result.final_stats, fields),
+            "finalStats": headline(result.final_stats),
         }

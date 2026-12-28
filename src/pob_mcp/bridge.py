@@ -1,4 +1,4 @@
-"""Subprocess + JSON-RPC-over-stdio client for lua/pob_bridge.lua.
+"""Subprocess + JSON-RPC-over-stdio client for pob_bridge.lua.
 
 One BridgeProcess = one running `luajit pob_bridge.lua`, i.e. one live,
 in-memory PoB build session. Calls are serialized with a lock: each RPC
@@ -9,18 +9,21 @@ goal is better served by simple, race-free sequencing than by pipelining.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from .locate import PobInstall
+from .locate import PobInstall, has_bundled_runtime
 
 logger = logging.getLogger("pob_mcp.bridge")
 
-BRIDGE_LUA_PATH = Path(__file__).resolve().parent.parent.parent / "lua" / "pob_bridge.lua"
+BRIDGE_LUA_PATH = Path(__file__).resolve().parent / "lua" / "pob_bridge.lua"
 
 DEFAULT_TIMEOUT = 30.0
 # asyncio.StreamReader.readline() defaults to a 64KB limit, which a single JSON-RPC
@@ -30,12 +33,16 @@ DEFAULT_TIMEOUT = 30.0
 STREAM_LIMIT = 32 * 1024 * 1024
 
 
+# Bridges the current task holds exclusively, see BridgeProcess.exclusive().
+_exclusive_held: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar("exclusive_held", default=frozenset())
+
+
 class BridgeError(RuntimeError):
     """Raised for both transport failures and Lua-side RPC errors."""
 
 
 class BridgeProcess:
-    def __init__(self, pob: PobInstall, luajit_path: str, zlib_path: str | None = None):
+    def __init__(self, pob: PobInstall, luajit_path: str | None, zlib_path: str | None = None):
         self._pob = pob
         self._luajit_path = luajit_path
         self._zlib_path = zlib_path
@@ -43,6 +50,7 @@ class BridgeProcess:
         self._pending: dict[int, asyncio.Future[Any]] = {}
         self._next_id = 0
         self._lock = asyncio.Lock()
+        self._session_lock = asyncio.Lock()
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
 
@@ -68,10 +76,15 @@ class BridgeProcess:
         # use syntax extensions (`+=`, `?.`) that stock LuaJIT cannot parse.
         # Set POB_MCP_LUA_HOST=luajit to force the external luajit executable instead.
         pob_lua_dll = Path(runtime_dir) / "lua51.dll"
-        if os.environ.get("POB_MCP_LUA_HOST", "").lower() != "luajit" and pob_lua_dll.is_file():
+        if os.environ.get("POB_MCP_LUA_HOST", "").lower() != "luajit" and has_bundled_runtime(self._pob):
             argv = [sys.executable, str(Path(__file__).with_name("pob_lua_host.py")), str(pob_lua_dll)]
-        else:
+        elif self._luajit_path:
             argv = [self._luajit_path]
+        else:
+            raise BridgeError(
+                f"no Lua runtime available: {pob_lua_dll} was not found and no luajit executable is configured. "
+                "Set POB_MCP_LUAJIT to a LuaJIT build that supports PoB's syntax extensions."
+            )
         logger.info("starting bridge: %s %s (cwd=%s)", argv, BRIDGE_LUA_PATH, self._pob.src_dir)
         self._proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -133,9 +146,37 @@ class BridgeProcess:
         except Exception:  # pragma: no cover - best-effort logging only
             pass
 
+    @asynccontextmanager
+    async def exclusive(self) -> AsyncIterator[None]:
+        """Keep other tool calls out for a multi-step operation (e.g. an optimizer run).
+
+        Re-entrant within one task, so helpers can nest it freely."""
+        held = _exclusive_held.get()
+        if id(self) in held:
+            yield
+            return
+        async with self._session_lock:
+            token = _exclusive_held.set(held | {id(self)})
+            try:
+                yield
+            finally:
+                _exclusive_held.reset(token)
+
     async def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = DEFAULT_TIMEOUT) -> Any:
+        async with self.exclusive():
+            return await self._call(method, params, timeout)
+
+    async def _call(self, method: str, params: dict[str, Any] | None, timeout: float) -> Any:
         async with self._lock:
             if not self.running:
+                if self._proc is not None:
+                    # Restarting silently would continue on a blank build and look like success.
+                    code = self._proc.returncode
+                    await self.stop()
+                    raise BridgeError(
+                        f"the PoB process ended unexpectedly (exit code {code}) and the loaded build was lost. "
+                        "It will restart on the next call; reload the build first."
+                    )
                 await self.start()
             assert self._proc is not None and self._proc.stdin is not None
             self._next_id += 1
@@ -158,7 +199,10 @@ class BridgeProcess:
                 return await asyncio.wait_for(future, timeout=timeout)
             except asyncio.TimeoutError as exc:
                 self._pending.pop(req_id, None)
-                raise BridgeError(f"timed out after {timeout}s waiting for '{method}'") from exc
+                # Lua is still busy with this request, so every later call would queue behind it.
+                self._proc.kill()
+                await self._proc.wait()
+                raise BridgeError(f"timed out after {timeout}s waiting for '{method}'; PoB was stopped") from exc
 
     async def stop(self) -> None:
         if self._proc is None:
@@ -188,42 +232,27 @@ class BridgeProcess:
 
 
 class BridgeManager:
-    """Owns the long-lived 'primary' session bridge and can spin up short-lived
-    scratch bridges for operations that must not disturb the user's active
-    session (compare_builds, the optimizer's isolated trial evaluation)."""
+    """Owns the 'primary' session bridge, plus a second one for work that must not
+    disturb the user's build. Both are started on first use and kept: booting PoB
+    takes seconds, loading another build into a running one doesn't."""
 
-    def __init__(self, pob: PobInstall, luajit_path: str, zlib_path: str | None = None):
+    def __init__(self, pob: PobInstall, luajit_path: str | None, zlib_path: str | None = None):
         self._pob = pob
-        self._luajit_path = luajit_path
-        self._zlib_path = zlib_path
-        self._primary: BridgeProcess | None = None
-        self._scratch: list[BridgeProcess] = []
+        self._primary = BridgeProcess(pob, luajit_path, zlib_path)
+        self._scratch = BridgeProcess(pob, luajit_path, zlib_path)
 
     @property
     def pob(self) -> PobInstall:
         return self._pob
 
     async def primary(self) -> BridgeProcess:
-        if self._primary is None:
-            self._primary = BridgeProcess(self._pob, self._luajit_path, self._zlib_path)
-            await self._primary.start()
         return self._primary
 
-    async def spawn_scratch(self) -> BridgeProcess:
-        proc = BridgeProcess(self._pob, self._luajit_path, self._zlib_path)
-        await proc.start()
-        self._scratch.append(proc)
-        return proc
-
-    async def release_scratch(self, proc: BridgeProcess) -> None:
-        if proc in self._scratch:
-            self._scratch.remove(proc)
-        await proc.stop()
+    @asynccontextmanager
+    async def scratch(self) -> AsyncIterator[BridgeProcess]:
+        async with self._scratch.exclusive():
+            yield self._scratch
 
     async def close(self) -> None:
-        if self._primary is not None:
-            await self._primary.stop()
-            self._primary = None
-        for proc in list(self._scratch):
-            await proc.stop()
-        self._scratch.clear()
+        await self._primary.stop()
+        await self._scratch.stop()
