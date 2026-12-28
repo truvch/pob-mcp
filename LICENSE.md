@@ -3,6 +3,7 @@ pob-mcp:
 *******************************************************************************
 
 Copyright (c) 2026 Judd
+Copyright (c) 2026 pob-mcp contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -24,7 +25,7 @@ SOFTWARE.
 
 *******************************************************************************
 
-`lua/pob_bridge.lua` incorporates and adapts host-function stubs originally
+`src/pob_mcp/lua/pob_bridge.lua` incorporates and adapts host-function stubs originally
 from `src/HeadlessWrapper.lua` in Path of Building Community (PoE2 fork),
 used under the same license:
 

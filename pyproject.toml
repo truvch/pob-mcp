@@ -1,6 +1,6 @@
 [project]
 name = "pob-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server that drives Path of Building - PoE2's real calculation engine to load, inspect, modify, and optimize builds."
 readme = "README.md"
 license = "MIT"
