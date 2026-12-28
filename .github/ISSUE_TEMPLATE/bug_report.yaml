@@ -61,11 +61,10 @@ body:
     validations:
       required: true
   - type: input
-    id: luajit
+    id: pob_version
     attributes:
-      label: LuaJIT version
-      description: Output of `luajit -v`
-      placeholder: e.g. LuaJIT 2.1.1234567890
+      label: Path of Building version
+      placeholder: e.g. v0.28.0
     validations:
       required: false
   - type: input

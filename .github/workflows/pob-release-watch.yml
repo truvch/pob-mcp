@@ -57,7 +57,12 @@ jobs:
   compatibility-check:
     needs: check-release
     if: needs.check-release.outputs.run_check == 'true'
-    runs-on: ubuntu-latest
+    # PoB needs its own patched LuaJIT, which it only ships for Windows.
+    runs-on: windows-latest
+    defaults:
+      run:
+        # Named explicitly, GitHub runs bash with pipefail, so `pytest | tee` reports pytest's result.
+        shell: bash
     permissions:
       contents: read
       issues: write
@@ -72,26 +77,18 @@ jobs:
           ref: ${{ needs.check-release.outputs.tag }}
           path: PathOfBuilding-PoE2
 
-      - name: Install LuaJIT and lua-utf8
-        # Mirrors PathOfBuilding-PoE2's own test Docker image: the release checkout's
-        # bundled lua-utf8 is a Windows DLL, so Linux needs its own native build.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y luajit luarocks build-essential
-          sudo luarocks install luautf8
-
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
       - name: Install pob-mcp
         run: uv sync
 
-      - name: Run bridge tests against the new release
+      - name: Run the tests against the new release
         id: test
         continue-on-error: true
         env:
           POB_MCP_SOURCE_DIR: ${{ github.workspace }}/PathOfBuilding-PoE2
-        run: uv run pytest tests/test_bridge_protocol.py -v | tee test-output.log
+        run: uv run pytest -v | tee test-output.log
 
       - name: Ensure tracking label exists
         env:
@@ -108,10 +105,10 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$OUTCOME" = "success" ]; then
-            status_line="Bridge tests **passed** against this release. No action needed unless something else looks off."
+            status_line="Tests **passed** against this release. No action needed unless something else looks off."
             extra_label=""
           else
-            status_line="Bridge tests **failed** against this release -- pob_bridge.lua likely needs updating for an internal API change."
+            status_line="Tests **failed** against this release -- the Lua bridge likely needs updating for an internal API change."
             extra_label=",bug"
           fi
 

@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # PoB needs its own patched LuaJIT, which it only ships for Windows.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the latest PathOfBuilding-PoE2 release
+        id: pob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh api repos/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: PathOfBuildingCommunity/PathOfBuilding-PoE2
+          ref: ${{ steps.pob.outputs.tag }}
+          path: PathOfBuilding-PoE2
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync
+      - run: uv run pytest -v
+        env:
+          POB_MCP_SOURCE_DIR: ${{ github.workspace }}/PathOfBuilding-PoE2
