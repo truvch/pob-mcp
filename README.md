@@ -140,11 +140,24 @@ main skill and its minions. Use `apply=False` for a preview.
 * **poe.ninja character profiles can't be imported.** poe.ninja doesn't allow third-party tools to
   use that data. The game's own API has it, but signing in needs an application registered with
   Grinding Gear Games, so `import_character` takes the JSON rather than fetching it.
-* **Trade listings aren't read.** The trade site doesn't allow automated access, so you get a link
-  to open yourself.
+* **Trade listings aren't read.** That needs access granted by Grinding Gear Games, which pob-mcp
+  doesn't have, so you get a link to open yourself. See [Planned features](#planned-features).
 * **`craft_rare` gives a target**, not a recipe. It says nothing about odds or cost.
 * **The optimizer can miss the best build.** Trying every combination isn't feasible, so it's a
   search that can settle on a good answer instead of the best one.
+
+## Planned features
+
+Both need Grinding Gear Games to register pob-mcp as an application first. Their
+[developer docs](https://www.pathofexile.com/developer/docs) say they can't currently process new
+applications, so there is no date for either.
+
+* **Sign in and import your characters** directly, instead of supplying the JSON.
+* **Compare live trade listings on your build**, one slot at a time and only when you ask. GGG
+  doesn't document a public trade search API, so this also depends on them agreeing to it.
+
+pob-mcp will not become a trading bot: no sniping, live search, automatic buying or whispering.
+[Intended use and API scope](docs/api-usage.md) spells out what it will and won't do.
 
 ## How it works
 
@@ -181,5 +194,5 @@ the latest PoB release, and a weekly job opens an issue when a new release break
   the engine that does the real work.
 * Unique prices come from [poe.ninja](https://poe.ninja).
 
-MIT licensed; see [LICENSE.md](LICENSE.md). This project isn't affiliated with or endorsed by
-Grinding Gear Games or Path of Building Community.
+MIT licensed; see [LICENSE.md](LICENSE.md). This product isn't affiliated with or endorsed by
+Grinding Gear Games in any way, nor by Path of Building Community.
