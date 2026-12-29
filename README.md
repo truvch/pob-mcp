@@ -275,16 +275,6 @@ Two more things worth knowing:
   back with a build code. It only writes a file when asked to export to one.
 * **Your assistant can still misread a number**, so check big decisions in PoB.
 
-## What's next
-
-* **Sign in and import your characters** directly.
-* **Compare live trade listings on your build**, one slot at a time and only when you ask.
-
-Both need Grinding Gear Games to register pob-mcp as an application. Their
-[developer docs](https://www.pathofexile.com/developer/docs) say they can't currently process new
-applications, so there is no date for either. The trade feature also needs their agreement, since
-they don't document a public trade search API.
-
 ## For devs
 
 It's a Python MCP server that keeps a headless PoB running and talks to it through a small Lua bridge:
