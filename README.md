@@ -1,35 +1,41 @@
 # pob-mcp
 
+**Theorycraft Path of Exile 2 builds by talking to your AI assistant, with the math done by Path of
+Building.**
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
 
-pob-mcp is an MCP server that lets an LLM load, inspect, change and improve
-[Path of Exile 2](https://www.pathofexile.com/) builds. It runs a real, headless copy of
-[Path of Building Community (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)
-in the background, so every stat is a number PoB itself calculated.
+![Asking an AI assistant for the best upgrade to a build](docs/images/hero.gif)
 
-It can:
+AI assistants, such as Claude, ChatGPT, or Gemini are happy to talk about builds, but on their own they mostly guess at the numbers. pob-mcp
+connects yours to a real copy of
+[Path of Building (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) running in
+the background. Ask a question in plain English, and it tries the change in PoB before telling you the answer.
 
-* answer "what if?" about any mix of passives, items, gems and config, in milliseconds
-* optimize a build within its real point budget, including refunding weak passives
-* rank passives, uniques and jewels by what they do for *this* build
-* design a strong rare for a slot from the affixes that can really roll on it
-* build trade site searches weighted for the build, and look up unique prices
-* import a character from the game's API, and notice when you save a build in PoB
+[Get started](#get-started) · [Things to ask](#things-to-ask) · [Walkthroughs](#walkthroughs) ·
+[What it can do](#what-it-can-do) · [What it can't do](#what-it-cant-do) · [For devs](#for-devs) ·
+[Reference](docs/reference.md)
 
-This is an independent continuation of [Judd's pob-mcp](https://github.com/juddisjudd/pob-mcp),
-which is archived. See [Credits](#credits).
+## Get started
 
-## Requirements
+You need **Windows**, a current [Path of Building (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases)
+install, and an AI app that supports MCP, such as Claude Desktop, Claude Code or Cursor.
 
-* **Python 3.12+**, with [uv](https://docs.astral.sh/uv/) or plain `pip`.
-* **Path of Building - PoE2**, a current release: an installed copy or a git checkout. Tested with
-  v0.28.0. pob-mcp only reads from it, so you can keep using the app at the same time.
-* **Windows.** PoB relies on its own patched LuaJIT, which it ships only for Windows; pob-mcp uses
-  that copy, so there is nothing else to install. On Linux and macOS you would need to build PoB's
-  patched LuaJIT yourself and set `POB_MCP_LUAJIT`. That is untested.
+### The easy way
 
-## Install
+Just paste this to your AI agent:
+
+> Install this for me: https://github.com/truvch/pob-mcp
+
+That's it. Approve the steps it asks about, restart your AI app when it's done, then
+[say hi](#say-hi).
+
+### The manual way
+
+**1. Install [uv](https://docs.astral.sh/uv/) and [Git](https://git-scm.com/downloads/win).**
+
+**2. Download pob-mcp.** In a terminal:
 
 ```bash
 git clone https://github.com/truvch/pob-mcp
@@ -37,15 +43,13 @@ cd pob-mcp
 uv sync
 ```
 
-With pip instead:
+**3. Connect your AI app.**
 
-```bash
-python -m venv .venv
-.venv\Scripts\pip install -e .
-```
+<details>
+<summary><b>Claude Desktop</b></summary>
 
-Then add it to your MCP client (`claude_desktop_config.json` for Claude Desktop, `mcp.json` for
-Cursor):
+1. Open **Settings > Developer > Edit Config**.
+2. Add this to `claude_desktop_config.json`:
 
 ```json
 {
@@ -58,144 +62,284 @@ Cursor):
 }
 ```
 
-With pip, set `command` to `C:\\path\\to\\pob-mcp\\.venv\\Scripts\\pob-mcp.exe` and drop `args`.
+3. Quit Claude Desktop completely and open it again.
 
-A normally installed PoB is found automatically. Otherwise add an `env` block with one of the first
-two variables:
+</details>
 
-| Variable | What it does |
-|---|---|
-| `POB_MCP_INSTALL_DIR` | Root folder of an installed PoB, usually `%APPDATA%\Path of Building Community (PoE2)` |
-| `POB_MCP_SOURCE_DIR` | A PathOfBuilding-PoE2 git checkout (its root or `src/`) |
-| `POB_MCP_BUILDS_DIR` | Your PoB Builds folder, if it isn't in the usual place |
-| `POB_MCP_LUAJIT` | A LuaJIT executable with PoB's patches, for systems where PoB's bundled one can't run |
-| `POB_MCP_ZLIB_PATH` | Where to load zlib from, if it isn't found (needed for build codes) |
-| `POB_MCP_CONTACT` | Contact details to include in requests to poe.ninja. Nothing is sent if unset |
-| `POB_MCP_LOG_LEVEL` | Log level (default `INFO`; `DEBUG` includes PoB's own output) |
+<details>
+<summary><b>Claude Code</b></summary>
 
-## Tools
+Run this in a terminal, then start a new session:
 
-Your MCP client shows each tool's full description. Tools that change the build report the main
-stats that moved; `get_stats` has all the others. Gems and classes are identified by internal ids:
-look them up with `list_gems` and `list_classes`.
+```powershell
+claude mcp add --scope user pob-mcp -- uv --directory "C:\path\to\pob-mcp" run pob-mcp
+```
 
-**Load and save**
+Type `/mcp` to check that it's connected.
 
-| Tool | What it does |
-|---|---|
-| `load_build` | Load a PoB code, a pobb.in / Maxroll / poe2db.tw / Pastebin / Rentry link, an `.xml` file, or raw XML |
-| `import_character` | Load a character from the JSON that the [game's character API](https://www.pathofexile.com/developer/docs/reference#characters-get) returns |
-| `new_build` | Start a blank build |
-| `export_build` | Export as XML or a shareable code |
-| `list_local_builds`, `wait_for_build_change` | List your PoB Builds folder, or wait until something in it changes |
+</details>
 
-**Find improvements**
+<details>
+<summary><b>Codex</b></summary>
 
-| Tool | What it does |
-|---|---|
-| `what_if` | Compare any number of hypothetical changes without touching the build |
-| `optimize_build` | Search for the best combination of changes (see below) |
-| `rank_nodes` | Rank passives to take, and allocated ones to refund, by their effect on a stat |
-| `find_unique_upgrades` | Rank uniques or unique jewels for a slot, with prices and an optional price limit |
-| `craft_rare` | Design a strong rare for a slot, base and item level |
-| `create_trade_search` | Make a trade site link that weights each mod by its worth to this build |
-| `price_uniques` | Look up unique prices on poe.ninja |
-| `sanity_check` | List problems: uncapped resistances, unmet requirements, PoB's own warnings |
-| `compare_builds` | Compare two builds, leaving the loaded one alone |
+The Codex CLI, the IDE extension and the ChatGPT desktop app share this setup, so you only do it once.
 
-**Inspect**: `get_stats`, `list_stat_keys`, `get_character`, `get_point_budget`, `get_tree_state`,
-`node_info`, `node_path_cost`, `search_tree`, `get_items`, `list_jewel_sockets`, `get_skills`,
-`get_config`
+1. Open `%USERPROFILE%\.codex\config.toml`, or create it if it isn't there.
+2. Add this at the end:
 
-**Look up**: `list_classes`, `list_gems`, `list_valid_supports`, `list_uniques`, `list_item_bases`,
-`list_config_options`
+```toml
+[mcp_servers.pob-mcp]
+command = "uv"
+args = ["--directory", 'C:\path\to\pob-mcp', "run", "pob-mcp"]
+startup_timeout_sec = 60
+tool_timeout_sec = 180
+```
 
-**Change**: `set_level`, `select_class`, `alloc_node`, `dealloc_node`, `equip_item_raw`,
-`unequip_item`, `add_socket_group`, `set_socket_group`, `set_main_skill`, `add_gem`, `set_gem`,
-`remove_gem`, `set_config`
+3. Restart Codex, then type `/mcp` to check that it's connected.
 
-**Tree specs and gear sets**: `list_`, `select_`, `create_`, `copy_`, `rename_` and `delete_`, each
-followed by `spec` or `item_set` (`list_specs` and `list_item_sets` for listing)
+Keep the two timeout lines. Codex normally stops waiting after 60 seconds, and the optimizer can take
+longer than that.
 
-### How the optimizer works
+</details>
 
-Each round it tries every candidate in its `scope` with PoB's calculator, applies the best one, and
-checks that the real result improved. It stays within the passive points available at the
-character's level, and never makes attribute or spirit requirements harder to meet.
+<details>
+<summary><b>Antigravity</b></summary>
 
-| Scope | What it may change |
-|---|---|
-| `tree` | Allocate notables, keystones and jewel sockets, judged by gain per point |
-| `respec` | Refund a weak branch and spend the points elsewhere in one move |
-| `gems` | Swap support gems. Skills are never swapped |
-| `items`, `jewels` | Equip uniques, or socket unique jewels. `max_price_divine` skips expensive ones |
-| `rares` | Craft a rare for each filled slot. Off by default, because the result still has to be made or bought |
-| `config` | Change only the options you name in `config_options`. Off by default: these are assumptions about the fight, not upgrades |
+1. Open `%USERPROFILE%\.gemini\config\mcp_config.json`, or create it if it isn't there. In the
+   Antigravity IDE, you can also get to it from **... > MCP Servers > Manage MCP Servers > View raw
+   config** in the agent panel.
+2. Add this:
 
-Damage is scored on Full DPS if any skill is ticked for it (`set_socket_group`), otherwise on the
-main skill and its minions. Use `apply=False` for a preview.
+```json
+{
+  "mcpServers": {
+    "pob-mcp": {
+      "command": "uv",
+      "args": ["--directory", "C:\\path\\to\\pob-mcp", "run", "pob-mcp"]
+    }
+  }
+}
+```
 
-### Limits
+3. Restart Antigravity. pob-mcp should now be in your list of MCP servers: under **Plugins >
+   Installed** in the app, **... > MCP Servers** in the IDE, or `/mcp` in the CLI.
 
-* **poe.ninja build links can't be fetched.** You can still use a build from there: click
-  **Copy PoB code** on the profile page and give that code to `load_build`. pob-mcp doesn't fetch
-  profiles or share links itself because [poe.ninja's API rules](https://poe.ninja/docs/api) close
-  those endpoints to third-party tools.
-* **Characters aren't fetched from the game.** Signing in needs an application registered with
-  Grinding Gear Games, so `import_character` takes the character JSON instead.
-* **Trade listings aren't read.** That needs access granted by Grinding Gear Games, which pob-mcp
-  doesn't have, so you get a link to open yourself. See [Planned features](#planned-features).
-* **`craft_rare` gives a target**, not a recipe. It says nothing about odds or cost.
-* **The optimizer can miss the best build.** Trying every combination isn't feasible, so it's a
-  search that can settle on a good answer instead of the best one.
+</details>
 
-## Planned features
+<details>
+<summary><b>Cursor</b></summary>
 
-Both need Grinding Gear Games to register pob-mcp as an application first. Their
+1. Open `%USERPROFILE%\.cursor\mcp.json`, or create it if it isn't there.
+2. Add this:
+
+```json
+{
+  "mcpServers": {
+    "pob-mcp": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["--directory", "C:\\path\\to\\pob-mcp", "run", "pob-mcp"]
+    }
+  }
+}
+```
+
+3. Restart Cursor, then check that pob-mcp is switched on under **Customize**.
+
+</details>
+
+Replace `path\to\pob-mcp` with the folder you cloned. In the JSON files, keep the double backslashes. If
+a JSON file already has an `mcpServers` section, add only the `"pob-mcp": { ... }` part inside it.
+
+### Say hi
+
+Start a new chat and ask:
+
+> List my Path of Building builds.
+
+If your saved builds show up, you're ready. An empty list is fine too if you haven't saved any. If PoB
+or your builds can't be found, point pob-mcp at them with the [settings](docs/reference.md#settings).
+
+## Things to ask
+
+Load a build first. Paste a PoB code or a pobb.in, Maxroll, poe2db.tw, Pastebin or Rentry link, or
+name one you've saved in PoB. After that, just talk.
+
+**Get a second opinion**
+
+> Here's my build: [link]. What's wrong with it?
+
+> Explain how this build works like I've never played the class.
+
+> Compare my build with this guide: [link]. What accounts for most of the damage gap?
+
+**Find upgrades**
+
+> Which unique ring would help me most for under 5 divines?
+
+> I have 6 passive points left. Where should they go for survivability?
+
+> Make me a trade search for better boots, up to 50 exalted.
+
+**Theorycraft**
+
+> What if I dropped this keystone and took the notables near it instead?
+
+> Swap each of my support gems for something else and show me which swaps gain damage.
+
+> What would a realistic, well-rolled rare amulet look like for this build?
+
+**Hand over the wheel**
+
+> Optimize my tree and support gems for damage. Don't touch my gear, and show me a preview first.
+
+## Walkthroughs
+
+### Tune up a build you're playing
+
+![Finding and fixing problems in a build](docs/images/tune-up.gif)
+
+1. **Load it.** "Load my build called *Monk mapping*."
+2. **Check the basics.** "Any problems? Check resistances and requirements."
+3. **Set the scene.** "Use the PoB config for fighting a pinnacle boss, and tell me what you're
+   assuming." DPS depends heavily on config, so this step is worth it.
+4. **Look for improvements.** "What are my three best upgrades, balancing damage and defence?"
+5. **Take it back to PoB.** "Apply the first two and give me a build code." Import the code in PoB.
+
+### Settle a "which is better?" argument
+
+<img src="docs/images/what-if.png" width="800" alt="A side-by-side comparison of two items">
+
+1. **Load the build.**
+2. **Paste both items.** Hover an item in game, press Ctrl+C, and paste the text into the chat.
+3. **Ask.** "Which of these is better for me, and what do I give up?"
+
+This is a what-if, so your loaded build stays as it was. You can compare passives, gems and config
+the same way, or mix them: "What if I use the second ring *and* refund that resistance node?"
+
+### Plan while you edit in PoB
+
+![Saving in PoB while the assistant picks up the change](docs/images/live-edit.gif)
+
+1. **Open your build in PoB** next to your AI app.
+2. **Ask it to watch.** "Watch my builds folder, and tell me what changed when I save."
+3. **Edit and save in PoB.** Your assistant loads the new version and compares it with the old one.
+
+It watches for a short while at a time, so ask again if it stops.
+
+### Get better answers
+
+* **Say what you're after.** "More boss damage without losing life" beats "make it better".
+* **Give limits.** Mention your budget, your level, and anything you refuse to change.
+* **Ask what it assumed.** Shocked enemies and full charges can make any build look great.
+* **Ask for a preview** before big changes. If you don't like a result, reload your build.
+
+## What it can do
+
+* **Answer "what if?"** Try any mix of passives, items, gems and config without changing your build.
+  Each try takes milliseconds, so your assistant can test dozens in one go.
+* **Optimize a build** for damage, defence or both, within the passive points you really have. It can
+  refund weak passives, swap support gems, and equip uniques and jewels.
+* **Rank your options:** the best passives to take, the ones you'd miss least, and the uniques that
+  help most, with prices.
+* **Design a rare** weapon, armour piece, jewellery or belt, using only mods that can roll on that base
+  and item level.
+* **Write trade searches** weighted by what each mod is worth to *your* build.
+* **Spot problems,** such as uncapped resistances, unmet requirements and PoB's own warnings.
+* **Compare two builds** stat by stat.
+* **Edit almost everything:** tree, gear, gems, config, level, class, tree specs and item sets.
+* **Work with your PoB app:** open saved builds, notice when you save one, and export a build code.
+
+The [reference](docs/reference.md#tools) lists every tool.
+
+## What it can't do
+
+* **It doesn't touch the game.** It won't trade for you either: you get a trade site link to open
+  yourself.
+* **It can't see live trade listings,** so it can't price a rare. Unique prices come from poe.ninja.
+* **It can't log in to fetch your character.** Import your character in PoB, save it, and load that
+  build.
+* **poe.ninja build links don't work**, because
+  [their API rules](https://poe.ninja/docs/api) don't allow it. Click **Copy PoB code** on the
+  profile page and paste that instead.
+* **The optimizer finds good builds, not perfect ones.** It can't try every combination, and it won't
+  swap your skills for different ones.
+* **Suggested rares are targets**, not recipes. They say nothing about crafting odds or cost.
+* **If PoB doesn't model a mechanic, pob-mcp can't either.** The numbers are PoB's.
+* **Windows and PoE2 only.** Linux and macOS might work with
+  [some extra setup](docs/reference.md#linux-and-macos), but nobody has tested it.
+
+Two more things worth knowing:
+
+* **Your saved builds stay as they are.** Changes happen in pob-mcp's own copy, and you bring them
+  back with a build code. It only writes a file when asked to export to one.
+* **Your assistant can still misread a number**, so check big decisions in PoB.
+
+## What's next
+
+* **Sign in and import your characters** directly.
+* **Compare live trade listings on your build**, one slot at a time and only when you ask.
+
+Both need Grinding Gear Games to register pob-mcp as an application. Their
 [developer docs](https://www.pathofexile.com/developer/docs) say they can't currently process new
-applications, so there is no date for either.
+applications, so there is no date for either. The trade feature also needs their agreement, since
+they don't document a public trade search API.
 
-* **Sign in and import your characters** directly, instead of supplying the JSON.
-* **Compare live trade listings on your build**, one slot at a time and only when you ask. GGG
-  doesn't document a public trade search API, so this also depends on them agreeing to it.
+## For devs
 
-pob-mcp will not become a trading bot: no sniping, live search, automatic buying or whispering.
-[Intended use and API scope](docs/api-usage.md) spells out what it will and won't do.
-
-## How it works
+It's a Python MCP server that keeps a headless PoB running and talks to it through a small Lua bridge:
 
 ```
-MCP client (Claude Desktop, Cursor, ...)
-        |  MCP over stdio
-   pob-mcp (Python)              src/pob_mcp/
-        |  JSON-RPC over stdio
-   pob_bridge.lua                src/pob_mcp/lua/, running in PoB's own LuaJIT
-        |
-   Path of Building - PoE2       your installed copy
+your AI app
+    |  MCP over stdio
+pob-mcp                 Python, src/pob_mcp/
+    |  JSON-RPC over stdio
+pob_bridge.lua          Lua, src/pob_mcp/lua/, running in PoB's own LuaJIT
+    |
+Path of Building        your installed copy, never modified
 ```
 
-`pob_bridge.lua` handles loading, inspecting and editing. `pob_analysis.lua` handles what-ifs,
-candidate lists, crafting and trade searches, using the same calculator as PoB's item tooltips.
+There's no reimplemented damage formula in here. If a number looks wrong, it's either PoB, the config,
+or a bug in the bridge.
 
-## Tests
+**Run the tests:**
 
 ```bash
-POB_MCP_SOURCE_DIR=/path/to/PathOfBuilding-PoE2 uv run pytest
+uv sync
+uv run pytest
 ```
 
-Without a PoB install, the tests that need one are skipped and say why. CI runs all of them against
-the latest PoB release, and a weekly job opens an issue when a new release breaks something.
+They use your installed PoB. Without one, the tests that need it are skipped and tell you why.
+
+**Add a tool:**
+
+1. If it needs something new from PoB, add a method to `pob_bridge.lua` (loading and editing) or
+   `pob_analysis.lua` (what-ifs and searches).
+2. Add the tool to the `tools_*.py` file it fits in. The docstring is what the AI reads, so write it
+   for the AI.
+3. Add a test that runs against real PoB.
+
+**Contributing:** PRs are welcome. For anything big, open an issue first. Features that automate
+trading, snipe listings or play the game for you will be declined.
+
+**More reading:**
+
+* [Reference](docs/reference.md): settings, every tool, how the optimizer works, code layout and tests
+* [Report a bug or suggest a feature](https://github.com/truvch/pob-mcp/issues/new/choose)
 
 ## Credits
 
-* [Judd](https://github.com/juddisjudd) created the original
-  [pob-mcp](https://github.com/juddisjudd/pob-mcp), which this project builds on.
+This is an independent continuation of [Judd's pob-mcp](https://github.com/juddisjudd/pob-mcp),
+which is archived.
+
+* [Judd](https://github.com/juddisjudd) created the original project.
 * [Maurice](https://github.com/momoathome) wrote the host for PoB's bundled LuaJIT.
 * [Ashly Hunter](https://github.com/Ashpants) wrote the fixes for current PoB versions, the build
   code format and minion stats.
 * [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) makes
   the engine that does the real work.
 * Unique prices come from [poe.ninja](https://poe.ninja).
+* [Claude](https://claude.ai) made the GIF animations.
 
 MIT licensed; see [LICENSE.md](LICENSE.md). This product isn't affiliated with or endorsed by
 Grinding Gear Games in any way, nor by Path of Building Community.

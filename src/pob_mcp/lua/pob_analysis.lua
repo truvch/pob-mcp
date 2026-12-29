@@ -5,7 +5,7 @@
 -- one behind item tooltips and the node power report), so trying a change costs
 -- one calculation pass instead of a full build save + reload.
 
-local json, methods, getBuild, ensureBuildLoaded, refreshBuild, StatReader = ...
+local json, methods, getBuild, ensureBuildLoaded, refreshBuild, StatReader, checkConfig = ...
 
 local isScalar = StatReader.isScalar
 local lookupStat = StatReader.lookupStat
@@ -84,6 +84,8 @@ end
 local function applyInPlace(candidate)
 	local build = getBuild()
 	local undo = { }
+	-- Checked before anything is changed, so a mistake can't leave half a candidate applied.
+	for var, value in pairs(candidate.config or { }) do checkConfig(var, value) end
 	if candidate.gem then
 		local change = candidate.gem
 		local group = build.skillsTab.socketGroupList[tonumber(change.group)]

@@ -69,6 +69,25 @@ async def test_tools_end_to_end(monkeypatch) -> None:
         assert after == before
 
 
+@needs_pob
+async def test_errors_tell_the_assistant_what_to_do() -> None:
+    async with Client(mcp) as client:
+
+        async def error(name: str, **arguments) -> str:
+            result = await client.call_tool(name, arguments)
+            assert result.is_error
+            return result.content[0].text
+
+        assert "Copy PoB code" in await error("load_build", source="https://poe.ninja/poe2/pob/abc123")
+        await client.call_tool("new_build", {})
+        assert "unknown node id 1" in await error("alloc_node", node_id=1)
+        assert "Pinnacle (" in await error("set_config", var="enemyIsBoss", value="Pinnacle Boss")
+        assert "list_config_options" in await error("set_config", var="notAnOption", value=True)
+        assert "slot Boots is empty" in await error("craft_rare", slot="Boots")
+        result = await client.call_tool("what_if", {"changes": [{"config": {"enemyIsBoss": "Pinnacle Boss"}}]})
+        assert "Pinnacle (" in result.content[0].text
+
+
 def test_trade_url_round_trips() -> None:
     url = tools_analysis.trade_url("HC Conquerors", '{"a":1}')
     assert "/HC%20Conquerors/" in url

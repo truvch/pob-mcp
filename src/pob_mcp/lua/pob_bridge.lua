@@ -1204,9 +1204,33 @@ methods.get_config = function()
 	return { config = config }
 end
 
+-- PoB quietly ignores options and choices it doesn't know, which would leave the
+-- caller comparing numbers under a setting that never took effect.
+local configOptions
+local function checkConfig(var, value)
+	if not configOptions then
+		configOptions = { }
+		for _, opt in ipairs(LoadModule("Modules/ConfigOptions")) do
+			if opt.var then configOptions[opt.var] = opt end
+		end
+	end
+	local opt = configOptions[var]
+	if not opt then
+		error("unknown config option " .. tostring(var) .. " (see list_config_options)", 0)
+	end
+	if value == nil or value == json.null or not opt.list then return end
+	local choices = { }
+	for _, entry in ipairs(opt.list) do
+		if entry.val == value then return end
+		choices[#choices + 1] = tostring(entry.val) .. " (" .. tostring(entry.label) .. ")"
+	end
+	error(string.format("%s has no choice %s; use one of: %s", var, tostring(value), table.concat(choices, ", ")), 0)
+end
+
 methods.set_config = function(params)
 	ensureBuildLoaded()
 	if not params or not params.var then error("params.var is required", 0) end
+	checkConfig(params.var, params.value)
 	local configTab = build.configTab
 	local input = configTab.configSets[configTab.activeConfigSetId].input
 	if params.value == nil or params.value == json.null then
@@ -1248,7 +1272,7 @@ methods.sanity_check = function()
 end
 
 local loadAnalysis = assert(loadfile(scriptDir .. "/pob_analysis.lua"))
-loadAnalysis(json, methods, function() return build end, ensureBuildLoaded, refreshBuild, { isScalar = isScalar, lookupStat = lookupStat })
+loadAnalysis(json, methods, function() return build end, ensureBuildLoaded, refreshBuild, { isScalar = isScalar, lookupStat = lookupStat }, checkConfig)
 
 -- ===========================================================================
 -- JSON-RPC stdio loop

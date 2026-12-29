@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import wraps
+from typing import Any
 
+import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from .app_context import AppContext
-from .bridge import BridgeManager
+from .bridge import BridgeError, BridgeManager
 from .economy import Economy
 from .locate import LuaJitNotFoundError, has_bundled_runtime, locate_luajit, locate_pob
 
@@ -42,7 +46,28 @@ async def app_lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
         await economy.close()
 
 
-mcp = MCPServer(
+class PobServer(MCPServer):
+    """Passes the reason for a failed call on to the assistant. The SDK keeps the text of any
+    exception other than ToolError to itself, but ours say how to fix the call."""
+
+    def tool(self, *args: Any, **kwargs: Any) -> Callable[[Callable], Callable]:
+        register = super().tool(*args, **kwargs)
+
+        def decorate(fn: Callable) -> Callable:
+            @wraps(fn)
+            async def with_reasons(*a: Any, **kw: Any) -> Any:
+                try:
+                    return await fn(*a, **kw)
+                except (BridgeError, ValueError, NotImplementedError, OSError, httpx.HTTPError) as exc:
+                    raise ToolError(str(exc) or type(exc).__name__) from exc
+
+            register(with_reasons)
+            return fn
+
+        return decorate
+
+
+mcp = PobServer(
     name="pob-mcp",
     title="Path of Building - PoE2",
     instructions=(
