@@ -1,9 +1,10 @@
 """Unique item prices from poe.ninja's public economy API.
 
 Only the documented economy endpoints are used (https://poe.ninja/docs/api).
-poe.ninja's character/profile API is off limits to third-party tools, so it is
-deliberately not touched here. Responses are cached for an hour, which is how
-often the PoE 2 data refreshes, and revalidated with ETags after that.
+The same page closes poe.ninja's builds/profiles API to third-party tools, so it
+is not called here; a PoB code the user copies from a profile is fine. Responses
+are cached for an hour, which is how often the PoE 2 data refreshes, and
+revalidated with ETags after that.
 """
 
 from __future__ import annotations

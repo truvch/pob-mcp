@@ -1,4 +1,7 @@
-"""Fetches PoB build codes from the same sites PoB's own Import tab supports.
+"""Fetches PoB build codes from sites PoB's own Import tab supports.
+
+poe.ninja is left out on purpose: its API rules (https://poe.ninja/docs/api) close
+its Path of Building endpoints to third-party tools.
 
 Mirrors `buildSites.websiteList` in the PathOfBuilding-PoE2 repo
 (src/Modules/BuildSiteTools.lua) rather than re-deriving these patterns,
@@ -49,13 +52,6 @@ SITES: list[BuildSite] = [
         match=re.compile(r"^https://pobb\.in/.+"),
         extract=re.compile(r"pobb\.in/(.+?)\s*$"),
         download_template="https://pobb.in/pob/{id}",
-    ),
-    BuildSite(
-        id="PoeNinja",
-        label="poe.ninja",
-        match=re.compile(r"^https://poe2?\.ninja/?p?o?e?2?/pob/.+"),
-        extract=re.compile(r"poe2?\.ninja/?p?o?e?2?/pob/(.+?)\s*$"),
-        download_template="https://poe.ninja/poe2/pob/raw/{id}",
     ),
     BuildSite(
         id="PoE2DB",

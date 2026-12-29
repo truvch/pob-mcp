@@ -18,8 +18,9 @@ def register(mcp: MCPServer) -> None:
         """Load a build into the active session, replacing whatever is currently loaded.
 
         `source` may be: a PoB export code (the text you'd paste into PoB's Import tab),
-        a pobb.in / Maxroll / poe.ninja (pob-link) / poe2db.tw / Pastebin.com / Rentry.co URL,
-        a local path to a .xml build file, or raw PoB build XML text.
+        a pobb.in / Maxroll / poe2db.tw / Pastebin.com / Rentry.co URL,
+        a local path to a .xml build file, or raw PoB build XML text. poe.ninja links can't be
+        fetched: ask the user to copy the PoB code from the page and pass that instead.
         """
         manager = get_manager(ctx)
         bridge = await manager.primary()

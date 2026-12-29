@@ -83,7 +83,7 @@ look them up with `list_gems` and `list_classes`.
 
 | Tool | What it does |
 |---|---|
-| `load_build` | Load a PoB code, a pobb.in / Maxroll / poe.ninja / poe2db.tw / Pastebin / Rentry link, an `.xml` file, or raw XML |
+| `load_build` | Load a PoB code, a pobb.in / Maxroll / poe2db.tw / Pastebin / Rentry link, an `.xml` file, or raw XML |
 | `import_character` | Load a character from the JSON that the [game's character API](https://www.pathofexile.com/developer/docs/reference#characters-get) returns |
 | `new_build` | Start a blank build |
 | `export_build` | Export as XML or a shareable code |
@@ -137,9 +137,12 @@ main skill and its minions. Use `apply=False` for a preview.
 
 ### Limits
 
-* **poe.ninja character profiles can't be imported.** poe.ninja doesn't allow third-party tools to
-  use that data. The game's own API has it, but signing in needs an application registered with
-  Grinding Gear Games, so `import_character` takes the JSON rather than fetching it.
+* **poe.ninja build links can't be fetched.** You can still use a build from there: click
+  **Copy PoB code** on the profile page and give that code to `load_build`. pob-mcp doesn't fetch
+  profiles or share links itself because [poe.ninja's API rules](https://poe.ninja/docs/api) close
+  those endpoints to third-party tools.
+* **Characters aren't fetched from the game.** Signing in needs an application registered with
+  Grinding Gear Games, so `import_character` takes the character JSON instead.
 * **Trade listings aren't read.** That needs access granted by Grinding Gear Games, which pob-mcp
   doesn't have, so you get a link to open yourself. See [Planned features](#planned-features).
 * **`craft_rare` gives a target**, not a recipe. It says nothing about odds or cost.

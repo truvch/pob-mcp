@@ -14,7 +14,6 @@ from pob_mcp.importers import ImportError_, load_build
     [
         ("https://pobb.in/AbC123-xyz", "https://pobb.in/pob/AbC123-xyz"),
         ("https://maxroll.gg/poe2/pob/some-build", "https://maxroll.gg/poe2/api/pob/some-build"),
-        ("https://poe.ninja/poe2/pob/abc123", "https://poe.ninja/poe2/pob/raw/abc123"),
         ("https://poe2db.tw/pob/abc123", "https://poe2db.tw/pob/abc123/raw"),
         ("https://pastebin.com/AbCd1234", "https://pastebin.com/raw/AbCd1234"),
         ("https://pastebinp.com/AbCd1234", "https://pastebinp.com/raw/AbCd1234"),
@@ -76,8 +75,19 @@ async def test_load_build_rejects_unsupported_url() -> None:
         await load_build(bridge, "https://example.com/some-build")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://poe.ninja/poe2/builds/character/SomeAccount/SomeChar",
+        "https://poe.ninja/poe2/pob/abc123",
+        "https://poe.ninja/poe2/pob/raw/abc123",
+        "https://poe2.ninja/pob/abc123",
+    ],
+)
 @pytest.mark.asyncio
-async def test_load_build_rejects_poe_ninja_character_url() -> None:
+async def test_load_build_never_fetches_poe_ninja(url: str) -> None:
     bridge = _FakeBridge()
-    with pytest.raises(NotImplementedError):
-        await load_build(bridge, "https://poe.ninja/poe2/builds/character/SomeAccount/SomeChar")
+    assert not sites.is_supported_url(url)
+    with pytest.raises(NotImplementedError, match="Copy PoB code"):
+        await load_build(bridge, url)
+    assert bridge.calls == []
