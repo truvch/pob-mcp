@@ -28,3 +28,5 @@ dev = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# CI checks out PoB inside this folder; don't collect its tests.
+testpaths = ["tests"]
